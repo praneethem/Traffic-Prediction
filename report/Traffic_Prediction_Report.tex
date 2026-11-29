@@ -74,7 +74,7 @@ Code and README: \url{https://github.com/praneethem/Traffic-Prediction}}
 Models are tuned on 2017--2018, frozen, and scored once on 2019. LightGBM is best: MAE 48.63 (15 min) and 61.15 (60 min),
 26.7\% and 22.0\% better than the best baseline. XGBoost and CatBoost are practically tied with it. Recent flow, the calendar and
 last week's pattern carry the forecasts; weather and PCA add nothing. The largest errors come mostly from sudden changes, with holidays and
-some data outages also hard.
+some sensor dropouts also hard.
 
 % ---------------------------------------------------------------------------------------------- 1
 \section{Overview and task definition}
@@ -177,7 +177,7 @@ rebuilt; every feature of every earlier origin must be identical. A positive con
 \item \textbf{Tuning on 2017--2018 only.} Settings are chosen on validation; 2019 is read only by the final refit and scoring.
 \item \textbf{Frozen test predictions.} The 22 test prediction files (9 models $\times$ 2 horizons, plus 2 extra LightGBM seeds per horizon; baselines are computed directly) are fingerprinted in \code{results/FROZEN.json} and the writer refuses to overwrite them. The best baseline is chosen on validation before test scoring.
 \end{enumerate}
-Of the 21 automated tests (leakage, parity, data integrity, unit and app tests), 20 pass once the feature tables are built; the data-integrity test also needs the generated 5-minute file. \textbf{What the tests cover and what they do not.} The scramble test replaces the future in the already cleaned 15-minute table and rebuilds the features, so it proves that gap filling, the scale and the features do not look ahead. It does not exercise the fault flagger, which runs before that table is made, so it cannot detect the run-length effect described above. We did not measure how many test rows this touches.
+Of the 21 automated tests (leakage, parity, data integrity, unit and app tests), 20 pass once the feature tables are built; the data-integrity test also needs the generated 5-minute file. \textbf{What the tests cover and what they do not.} The scramble test replaces the future in the already cleaned 15-minute table and rebuilds the features, so it proves that gap filling, the scale and the features do not look ahead. It does not exercise the fault flagger, which runs before that table is made, so it cannot detect the run-length effect described above; only the upper bound given in item 1 is known, not the exact number of test rows touched.
 
 % ---------------------------------------------------------------------------------------------- 6
 \section{Split design}
@@ -386,23 +386,41 @@ Sensor role & warm / cold & 5.19 / 5.80 & 6.55 / 7.19 \\ \bottomrule
 Two validation-only checks, the PCA study (Section 8.2) and a tuning-sensitivity study (Section 7), left the frozen models unchanged.
 
 % ---------------------------------------------------------------------------------------------- 10
-\Needspace{12\baselineskip}
+\Needspace{14\baselineskip}
 \section{User interface}
-The app is a Streamlit page (\code{streamlit run app/streamlit\_app.py}) that runs offline on a laptop; the 15-minute data table, the sensor and weather files and the two final LightGBM models are committed in the repository, so it works after a plain clone.
-The user picks a horizon, a corridor, a sensor and a date and time (or one of four quick examples). The app rebuilds the features from the history before that time only (the same code as the live-parity test) and shows the \textbf{forecast}, an \textbf{80\% interval} (from the 10th and 90th percentiles of validation errors, an empirical band rather than a guarantee; on the 2019 test rows it covered 79.9\% of actual values at 15 minutes and 81.1\% at 60, but only 76.2\% and 77.8\% on the cold sensors), the latest reading and, if the time has passed, the actual flow and the model error.
-Five tabs: \emph{Forecast} (last 24 hours, the same hours a week earlier, the forecast with its interval, and the three baselines); \emph{Corridor view} (all 25 sensors of the corridor); \emph{Why this forecast} (the ten features that moved this prediction most, by TreeSHAP, and per group); \emph{Model performance} (the benchmark tables and figures); \emph{About}.
-A \emph{stress test} marks the latest reading missing or adds 0--30\% noise (analysis D made interactive). The app warns when the chosen time lies in the training years, shows a clear message when a data file is missing, and is covered by six automated interaction tests.
+The app is a Streamlit page (\code{streamlit run app/streamlit\_app.py}) that runs offline on a laptop; the 15-minute data table, the sensor and weather files and the two final LightGBM models are committed in the repository, so it works after a plain clone. Its purpose is to let a person pick any sensor and time and see what the model would have forecast, how sure it is, why, and how it compares with the simple baselines. Figure~\ref{fig:app} shows four of its screens.
 
-\begin{figure}[!t]\centering
-\begin{subfigure}{0.62\linewidth}\includegraphics[width=\linewidth]{app_forecast.png}\caption{Forecast tab: the 80\% interval, the latest reading and the actual flow.}\end{subfigure}\\[6pt]
-\begin{subfigure}{0.62\linewidth}\includegraphics[width=\linewidth]{app_explain.png}\caption{Explanation tab: what moved this one forecast.}\end{subfigure}
+\textbf{Inputs (left sidebar).} The user picks a horizon (15 or 60 minutes ahead), a corridor, a sensor (listed with its position along the corridor and whether it is warm or cold) and a date and time in 15-minute steps. Four quick examples fill in a date and time in one click: an evening rush hour (12 March 2019), a weekend midday (16 March 2019), Christmas morning (25 December 2019) and a weekday inside the training years (13 March 2018); the time can still be edited afterwards. The app rebuilds the 31 features from the history before that time only, with the same code as the live-parity test, so it cannot use anything from the future.
+
+\textbf{Headline numbers.} Above the tabs four figures answer the main question at a glance: the \emph{predicted flow} for the 15 minutes that start at the target time, the \emph{80\% interval} (from the 10th and 90th percentiles of validation errors of the train-only LightGBM; an empirical band rather than a guarantee; on the 2019 test rows it covered 79.9\% of actual values at 15 minutes and 81.1\% at 60, but only 76.2\% and 77.8\% on the cold sensors), the \emph{latest reading} known at the forecast time, and, if the time has passed, the \emph{actual flow} with the model error.
+
+\begin{figure}[H]\centering
+\begin{subfigure}{0.41\linewidth}\includegraphics[width=\linewidth]{app_forecast.png}\caption{Forecast tab: interval, latest reading, actual flow.}\end{subfigure}\hfill
+\begin{subfigure}{0.41\linewidth}\includegraphics[width=\linewidth]{app_corridor.png}\caption{Corridor view: all 25 sensors on the road.}\end{subfigure}\\[6pt]
+\begin{subfigure}{0.41\linewidth}\includegraphics[width=\linewidth]{app_explain.png}\caption{Explanation tab: what moved this forecast.}\end{subfigure}\hfill
+\begin{subfigure}{0.41\linewidth}\includegraphics[width=\linewidth]{app_stress.png}\caption{Stress test: latest reading marked missing (60 min).}\end{subfigure}
 \caption{The Streamlit app.}\label{fig:app}
 \end{figure}
+
+\textbf{Five tabs.}
+\emph{Forecast} (Figure~\ref{fig:app}a) draws the last 24 hours of the sensor, the same hours one week earlier as a dotted line, a dashed vertical line where the forecast is made, and the forecast with its interval next to the actual value when known. A table below compares the LightGBM forecast with the three baselines (latest reading, same time last week, 4-week average) and gives each one's error against the actual flow, so a reader sees at once whether the model beat the simple rules for that case.
+\emph{Corridor view} (Figure~\ref{fig:app}b) shows the latest reading, forecast and actual for all 25 sensors of the corridor along the road, with the selected sensor marked by a dashed line, and a table with the change from the latest reading for every sensor. It shows whether the model follows the pattern along the whole road and not only at one point.
+\emph{Why this forecast} (Figure~\ref{fig:app}c) lists the ten inputs that moved this prediction most, computed with TreeSHAP (LightGBM's built-in contribution values), starting from the model's average prediction; blue bars push the forecast up and orange bars push it down, and a second chart adds the same effects up by feature group. An expander lists all 31 input values with their group.
+\emph{Model performance} repeats the validation and test tables of all nine models and the main report figures (leaderboard, test headline, ablation, robustness), so the whole evidence is available inside the app.
+\emph{About} states the task, data, split, leakage prevention, the model used and the limitations.
+
+\textbf{How a forecast is produced.} When the user changes any input, the app takes the 15-minute history that ended before the chosen time (the most recent window only), and rebuilds the 31 features for all 100 sensors with the same \code{live\_features} function that the live-parity test checks against the training table. It then scores every sensor in one call, multiplies the scaled prediction back by the sensor's own scale to get vehicles per 15 minutes, and picks out the selected sensor for the headline and the Forecast tab; the other 99 sensors feed the Corridor view. The data, the model and the rebuilt features are cached, so moving between tabs does not recompute anything. The app uses the LightGBM refitted on 2017 to 2018 (train and validation) when it is available and the train-only LightGBM otherwise, and the About tab states which one is in use.
+
+\textbf{What a user can do with it.} Compare a rush hour with a quiet hour on one sensor; compare 15 and 60 minutes ahead (the interval widens and the explanation moves from the latest reading to last week's value and the calendar); compare a warm with a cold sensor; turn on the stress test; and open the Model performance tab for the full evidence.
+
+\textbf{How to read the explanation tab.} Each bar is a contribution in vehicles per 15 minutes: the model starts from its average prediction, and every input adds or subtracts a share, so the bars add up to the forecast. For a rush-hour forecast the largest bars are usually the latest readings and the time of day; for a 60-minute forecast the same-time-last-week and calendar inputs carry more weight. Grouping the same values by feature group (a second chart) makes the link to the ablation analysis visible: a reader can see directly that weather and neighbour inputs contribute almost nothing.
+
+\textbf{Stress test and safeguards.} The sidebar has a \emph{stress test} (Figure~\ref{fig:app}d) that marks the latest reading missing (the app uses the one before) or adds 0--30\% noise to the recent readings (analysis D made interactive), and the Forecast tab then states what the forecast would have been without it. The app warns when the chosen time lies in the training years, because the match with the real value is then not an honest test; it says so when a sensor has no usable history at that time; and it shows a clear message instead of an error page when a data or model file is missing. Six automated interaction tests cover starting and forecasting, a stable default forecast, switching the horizon and stress controls, every corridor, the missing-file message, and editing a quick example afterwards.
 
 % ---------------------------------------------------------------------------------------------- 11
 \Needspace{10\baselineskip}
 \section{Limitations and conclusions}
-\textbf{Limitations.} (1) The headline is flattered by template sensor-days (about 10\%), so the clean-rows view is the fairer one. (2) The largest errors are mostly sudden changes, with some sensor dropouts that cannot be forecast. (3) Weather is reanalysis taken at the origin, not a forecast, and added nothing. (4) The tuning budget is small and the top three models are practically tied and can swap places. (7) The fault flagger uses the whole 2-hour run, so cleaning is not strictly causal, and the leakage tests do not cover that step. (5) The data is 100 sensors on four corridors in one region, up to 2019, and we tried no graph model. (6) The app's interval is an empirical band, and the model cannot see incidents that the recent readings do not show.
+\textbf{Limitations.} (1) The headline is flattered by template sensor-days (about 10\%), so the clean-rows view is the fairer one. (2) The largest errors are mostly sudden changes, with some sensor dropouts that cannot be forecast. (3) Weather is reanalysis taken at the origin, not a forecast, and added nothing. (4) The tuning budget is small and the top three models are practically tied and can swap places. (5) The fault flagger uses the whole 2-hour run, so cleaning is not strictly causal, and the leakage tests do not cover that step. (6) The data is 100 sensors on four corridors in one region, up to 2019, and we tried no graph model. (7) The app's interval is an empirical band, and the model cannot see incidents that the recent readings do not show.
 
 \textbf{Conclusions.} We built and tested a complete traffic forecasting pipeline: 100 Bay Area sensors, 15-minute data cleaned with causal gap filling (the fault flag is the one step that sees a whole run), 31 features in seven groups, and nine models, with three simple baselines as the reference, tuned on validation and scored once on the unseen year 2019.
 The main finding is that gradient-boosted trees, led by LightGBM, cut the error of the best baseline by 26.7\% at 15 minutes (MAE 48.63 against 66.38) and 22.0\% at 60 minutes (61.15 against 78.43), and the gain holds in every quarter of 2019 and across random seeds, while sensors never seen in training are only 0.6 WAPE points worse. XGBoost and CatBoost are within 0.33 vehicles of LightGBM, so the top three are practically tied; LightGBM is best on accuracy and also small and fast.
@@ -412,8 +430,21 @@ The analyses explain why. Recent flow carries the 15-minute forecast and last we
 Leakage controls make these numbers trustworthy: a chronological split with a purge, tuning on validation only, a scramble test with a positive control, a live-parity test and frozen test predictions. Compared with published graph networks, our error relative to persistence at 60 minutes is in the same range as theirs at 90 minutes, with a model that is far smaller, faster to train and explainable; we do not claim to beat them.
 The result is also usable: the Streamlit app gives a forecast, an 80\% interval and a per-prediction explanation from the same code as the tests. Next steps are a measured weather and incident feed, a graph model for the neighbour structure, and a wider tuning search.
 
-\Needspace{9\baselineskip}
-\begin{thebibliography}{9}\scriptsize\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}
+\Needspace{30\baselineskip}
+\section*{Work division}
+\renewcommand{\arraystretch}{1.45}
+\Large
+\begin{tabular}{@{}p{3.0cm}p{12.8cm}@{}}
+\toprule Member & Topics \\ \midrule
+Praneeth & Problem and dataset; split and leakage prevention; LightGBM and XGBoost; Analysis D; the Streamlit app \\
+Vinay & Exploratory data analysis; feature groups and scaling; Ridge, PCA + Ridge and Random Forest; brief analyses B, C and F \\
+Shive & Training and tuning protocol; metrics; AdaBoost, Gradient Boosting and CatBoost; Analysis A \\
+Mitansh & Dataset and corridors; cleaning and imputation; baselines; Decision Tree; limitations; Analysis E \\ \bottomrule
+\end{tabular}
+\normalsize
+
+\medskip
+\begin{thebibliography}{9}\large\setlength{\itemsep}{5pt}
 \bibitem{largest} LargeST benchmark dataset (Bay Area traffic, 2017--2019; also the source of the published comparison results). X.~Liu et al., NeurIPS Datasets and Benchmarks 2023. \url{https://github.com/liuxu77/LargeST}
 \bibitem{pems} Caltrans Performance Measurement System (PeMS), the original loop-detector data. \url{https://pems.dot.ca.gov}
 \bibitem{openmeteo} Open-Meteo historical weather API (ERA5 reanalysis), hourly precipitation, temperature and wind. \url{https://open-meteo.com}
@@ -421,15 +452,4 @@ The result is also usable: the Streamlit app gives a forecast, an 80\% interval 
 \bibitem{d2stgnn} Z.~Shao et al. Decoupled dynamic spatial-temporal graph neural network for traffic forecasting. PVLDB 2022 (comparison method). \url{https://arxiv.org/abs/2206.09112}
 \end{thebibliography}
 
-\Needspace{18\baselineskip}
-\section*{Work division for the viva}
-\small
-\begin{tabular}{@{}p{1.7cm}>{\raggedright\arraybackslash}p{5.3cm}>{\raggedright\arraybackslash}p{8.3cm}@{}}
-\toprule Member & Topics & Main files \\ \midrule
-Praneeth & High-level overview; split and leakage; key results; LightGBM and XGBoost; Analysis D; app walkthrough & \code{README.md}; \code{src/features.py}; \code{tests/test\_leakage\_scramble.py}, \code{tests/test\_live\_parity.py}; \code{results/final/}, \code{results/FROZEN.json}; \code{scripts/run\_robustness.py}, \code{results/robustness/}; \code{app/streamlit\_app.py}, \code{src/live.py} \\ \addlinespace
-Vinay & EDA; feature groups and scaling; Ridge, PCA + Ridge, Random Forest; brief overviews of B, C and F & \code{notebooks/01\_eda.ipynb}, \code{results/figures/eda*.png}; \code{src/features.py}, \code{src/imputation.py}; \code{scripts/run\_pca\_study.py}, \code{results/pca\_study/}; \code{results/feature\_drivers\_h*.csv}, \code{results/final/cost\_table.csv} \\ \addlinespace
-Shive & Training and tuning; metrics; AdaBoost, Gradient Boosting, CatBoost; Analysis A & \code{src/models.py}, \code{scripts/run\_model.py}, \code{results/best/}, \code{results/tuning\_sensitivity/}; \code{src/metrics.py}, \code{src/evaluate.py}; \code{scripts/run\_ablation.py}, \code{results/ablation/} \\ \addlinespace
-Mitansh & Dataset and corridors; cleaning, imputation, aggregation; baselines; Decision Tree; limitations; Analysis E & \code{scripts/prepare\_data.py}, \code{data/sensors\_100.csv}; \code{src/cleaning.py}, \code{src/imputation.py}, \code{src/quality.py}; \code{notebooks/02\_baselines\_gate1.ipynb}, \code{results/baselines\_val.csv}; \code{notebooks/06\_analysis\_E\_errors.ipynb}, \code{results/error\_*.csv} \\ \bottomrule
-\end{tabular}
 \end{document}
-
