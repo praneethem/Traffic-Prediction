@@ -62,3 +62,15 @@ def test_missing_file_gives_a_message_not_a_traceback(monkeypatch):
     at = _run()
     assert not at.exception
     assert any("weather_hourly.csv" in e.value for e in at.error)
+
+
+def test_quick_example_can_be_edited_afterwards():
+    """Regression: after choosing a quick example the user must still be able to change the date and time."""
+    import datetime as dt
+    at = _run()
+    at.sidebar.selectbox[2].select("Weekend midday, 16 Mar 2019").run()
+    assert "16 Mar 2019, 12:00" in at.subheader[0].value
+    at.sidebar.date_input[0].set_value(dt.date(2019, 6, 4)).run()
+    at.sidebar.time_input[0].set_value(dt.time(9, 0)).run()
+    assert not at.exception
+    assert "04 Jun 2019, 09:00" in at.subheader[0].value

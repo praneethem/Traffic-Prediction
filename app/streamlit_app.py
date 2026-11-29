@@ -183,8 +183,6 @@ def main():
         d = st.date_input("Date", value=default.date(), min_value=first.date(), max_value=last.date())
         t = st.time_input("Time", value=default.time(), step=900)
         origin = pd.Timestamp.combine(d, t).floor("15min")
-        if presets[preset] is not None:
-            origin = presets[preset] if first <= presets[preset] <= last else origin
         origin = min(max(origin, first), last)
         with st.expander("Stress test (what if the data are bad?)"):
             missing = st.checkbox("Latest reading missing (use the one before)")
@@ -223,14 +221,14 @@ def main():
     if in_sample:
         st.info(f"This time is inside the period the model was trained on ({model_label}), so the match with the real value "
                 "is optimistic. Pick a time in 2019 for a fair test.")
-    st.subheader(f"Sensor {sid} on {corridor}: forecast for {target:%a %d %b %Y, %H:%M}")
+    st.subheader(f"Sensor {sid} on {corridor}: forecast for the 15 minutes starting {target:%a %d %b %Y, %H:%M}")
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Predicted flow", f"{pred:,.0f}", help="vehicles per 15 minutes")
     c2.metric("80 % interval", f"{lo:,.0f} to {hi:,.0f}" if q else "n/a",
               help="from the spread of the model's errors on the validation year")
     c3.metric("Latest reading", f"{base['Persistence (latest reading)']:,.0f}")
     if np.isfinite(actual):
-        c4.metric("Actual flow", f"{actual:,.0f}", delta=f"model error {pred - actual:+,.0f}", delta_color="off")
+        c4.metric("Actual flow", f"{actual:,.0f}", delta=f"{pred - actual:+,.0f} model error", delta_color="off")
     else:
         c4.metric("Actual flow", "not available", help="the origin is at the end of the data")
 
