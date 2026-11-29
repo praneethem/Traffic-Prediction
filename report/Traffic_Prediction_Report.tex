@@ -1,4 +1,4 @@
-﻿\documentclass[11pt,a4paper]{article}
+\documentclass[11pt,a4paper]{article}
 \usepackage[margin=2.2cm,headheight=14pt]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
@@ -73,8 +73,8 @@ Code and README: \url{https://github.com/praneethem/Traffic-Prediction}}
 15 and 60 minutes ahead, from the public LargeST dataset. Nine models and three simple baselines are compared on identical rows.
 Models are tuned on 2017--2018, frozen, and scored once on 2019. LightGBM is best: MAE 48.63 (15 min) and 61.15 (60 min),
 26.7\% and 22.0\% better than the best baseline. XGBoost and CatBoost are practically tied with it. Recent flow, the calendar and
-last week's pattern carry the forecasts; weather and PCA add nothing. The largest errors come from sudden changes, holidays and
-data outages.
+last week's pattern carry the forecasts; weather and PCA add nothing. The largest errors come mostly from sudden changes, with holidays and
+some data outages also hard.
 
 % ---------------------------------------------------------------------------------------------- 1
 \section{Overview and task definition}
@@ -86,7 +86,7 @@ Bins are labelled by their start time, so the latest known bin is the one before
 shared by all sensors.
 
 The study compares Ridge regression, PCA followed by Ridge, a Decision Tree, a Random Forest and five boosting methods (AdaBoost,
-Gradient Boosting, XGBoost, LightGBM, CatBoost) against three baselines, with six analyses (what the models rely on,
+Gradient Boosting, XGBoost, LightGBM, CatBoost) against three baselines, with three selected analyses (A, D and E: what the models rely on,
 how robust they are, where they fail, and more) and a working web app. Figure~\ref{fig:flow} shows the pipeline.
 
 \begin{figure}[H]\centering
@@ -102,7 +102,7 @@ how robust they are, where they fail, and more) and a working web app. Figure~\r
 \caption{Pipeline from raw readings to the frozen 2019 test.}\label{fig:flow}
 \end{figure}
 
-\noindent\textbf{Where each requirement is covered.} EDA and preprocessing: Sections 3--4, split in Section 6. Benchmarking of PCA, Decision Tree, Random Forest and five boosting variants: Sections 7--8. Analyses A, B, C, D, E, F: Section 9. UI: Section 10. Leakage prevention: Section 5. Limitations and conclusions: Section 11.
+\noindent\textbf{Where each requirement is covered.} EDA and preprocessing: Sections 3--4, split in Section 6. Benchmarking of PCA, Decision Tree, Random Forest and five boosting variants: Sections 7--8. Analyses A, D and E (the three selected) and short notes on B, C and F: Section 9. UI: Section 10. Leakage prevention: Section 5. Limitations and conclusions: Section 11.
 
 % ---------------------------------------------------------------------------------------------- 2
 \section{Dataset and source}
@@ -133,17 +133,17 @@ every day. $\Rightarrow$ a ``clean rows'' view in the results (Sections~\ref{sec
 sensors differ hugely in size. $\Rightarrow$ a scale-free target.
 \end{itemize}
 \begin{figure}[H]\centering
-\begin{subfigure}{0.48\linewidth}\includegraphics[width=\linewidth]{eda01_daily_profile.png}\caption{Daily profile by corridor and day type.}\end{subfigure}\hfill
-\begin{subfigure}{0.48\linewidth}\includegraphics[width=\linewidth]{eda06_spatial_dependence.png}\caption{Correlation of neighbouring sensors.}\end{subfigure}
+\begin{subfigure}{0.80\linewidth}\includegraphics[width=\linewidth]{eda01_daily_profile.png}\caption{Daily profile by corridor and day type.}\end{subfigure}\\[4pt]
+\begin{subfigure}{0.80\linewidth}\includegraphics[width=\linewidth]{eda06_spatial_dependence.png}\caption{Correlation of neighbouring sensors (C1; the dark block is the six template sensors, positions 11 to 16).}\end{subfigure}
 \caption{Two of the EDA findings.}\label{fig:eda}
 \end{figure}
 
 % ---------------------------------------------------------------------------------------------- 4
 \section{Preprocessing and feature engineering}\label{sec:prep}
-\textbf{Cleaning} (all steps are causal, using only data that ended before the origin).
+\textbf{Cleaning} (gap filling, the sensor scale and all features use only data that ended before the origin; the fault flag in step (i) is the one exception).
 (i) A 5-minute reading is invalid if it lies in a daytime run of zeros of at least 2 hours, a run of one repeated non-zero value of at
-least 2 hours, or exceeds 200 vehicles per lane. (ii) A 15-minute bin is the mean of its three readings times 3 if at least two are valid.
-(iii) Remaining gaps are filled with the last value (up to 1 hour), else the same bin one week earlier, else the median of the previous weeks.
+least 2 hours, or exceeds 200 vehicles per lane. The run length is measured over the whole completed run, so a reading is flagged using readings that may come after it; this step is therefore not strictly causal (Section~\ref{sec:leak}). (ii) A 15-minute bin is the mean of its three readings times 3 if at least two are valid.
+(iii) Remaining gaps are filled with the last value (up to 1 hour), else the same bin one week earlier, else the trailing 7-day median of earlier bins.
 Missing \emph{targets} are never imputed; those rows are excluded.\\
 \textbf{Scale-free target.} The target is flow divided by the sensor's trailing 7-day mean flow (fallback: 28-day median, at least 5).
 Predictions are multiplied back, so all metrics are in vehicles per 15 minutes. This makes busy and quiet sensors comparable.\\
@@ -167,17 +167,17 @@ Context & 1 & number of lanes \\ \bottomrule
 \end{table}
 
 % ---------------------------------------------------------------------------------------------- 5
-\section{Leakage prevention}
+\section{Leakage prevention}\label{sec:leak}
 Leakage means using information that would not be available at forecast time. We guard against it in five ways.
 \begin{enumerate}
-\item \textbf{Causal pipeline.} Imputation, the sensor scale and all features use data before the origin only; the template rule was fixed before 2019 was touched.
+\item \textbf{Causal features.} Gap filling, the sensor scale and all features use data before the origin only; the template rule was fixed before 2019 was touched. One step is not strictly causal: the fault flagger (Section~\ref{sec:prep}) judges a reading by the whole 2-hour run it belongs to, which can include later readings. A live system would see the first two hours of such a run as ordinary readings. An upper bound from the cleaned table: in 2019 the first two hours of the 913 runs of two or more hours of missing values cover 0.21\% of all sensor-bins (natural gaps included, so this overstates the effect); the exact effect would need the raw 5-minute file, which is not in the repository.
 \item \textbf{Scramble-the-future test.} All flow and weather data after a cut time are replaced by random numbers and the feature table is
 rebuilt; every feature of every earlier origin must be identical. A positive control scrambles the \emph{past} and confirms the features then change, so the test can fail.
 \item \textbf{Live-parity test.} A separate builder (\code{src/live.py}) recomputes the feature row from history alone, as a deployed system would; it must equal the training table row for row. It also refuses requests for the future.
 \item \textbf{Tuning on 2017--2018 only.} Settings are chosen on validation; 2019 is read only by the final refit and scoring.
 \item \textbf{Frozen test predictions.} The 22 test prediction files (9 models $\times$ 2 horizons, plus 2 extra LightGBM seeds per horizon; baselines are computed directly) are fingerprinted in \code{results/FROZEN.json} and the writer refuses to overwrite them. The best baseline is chosen on validation before test scoring.
 \end{enumerate}
-Twenty automated tests (leakage, parity, data integrity, unit and app tests) pass.
+Of the 21 automated tests (leakage, parity, data integrity, unit and app tests), 20 pass once the feature tables are built; the data-integrity test also needs the generated 5-minute file. \textbf{What the tests cover and what they do not.} The scramble test replaces the future in the already cleaned 15-minute table and rebuilds the features, so it proves that gap filling, the scale and the features do not look ahead. It does not exercise the fault flagger, which runs before that table is made, so it cannot detect the run-length effect described above. We did not measure how many test rows this touches.
 
 % ---------------------------------------------------------------------------------------------- 6
 \section{Split design}
@@ -201,13 +201,13 @@ Test & 2019-01-01 to 2019-12-31 & 868,158 & 693,469 & 174,689 \\ \bottomrule
 \textbf{Baselines:} persistence (latest reading), same time last week, and the 4-week average of the same time. On validation the best is
 persistence at 15 minutes and the 4-week average at 60 minutes. \textbf{Models} (all on the same 31 features and the scaled target):
 Ridge; PCA then Ridge; a Decision Tree; a Random Forest (150 trees, 30\% row samples);
-AdaBoost; Gradient Boosting; XGBoost; LightGBM; CatBoost, using scikit-learn where applicable. All are trained with squared-error loss (L2; AdaBoost uses its linear loss) and ranked and early-stopped on MAE.
+AdaBoost; Gradient Boosting; XGBoost; LightGBM; CatBoost, using scikit-learn where applicable. All are trained with squared-error loss (L2; AdaBoost uses its linear loss) and ranked on MAE. LightGBM monitors both L1 (MAE) and L2 on validation while early stopping.
 
 \textbf{Protocol} (identical for every model and horizon). (1) \emph{Tune} on a 300,000-row month-stratified subset of the training rows,
 scoring each candidate on the full validation split by MAE; large spaces use random search (4 to 8 draws), small ones a full grid; the boosters stop early
-(patience 100) on validation MAE. (2) \emph{Fit} the best setting on all training rows. (3) \emph{Refit} on train plus validation with the tree count fixed,
+(patience 100) on validation error (MAE for XGBoost and CatBoost; L1 and L2 for LightGBM). (2) \emph{Fit} the best setting on all training rows. (3) \emph{Refit} on train plus validation with the tree count fixed,
 and predict 2019 once. (4) \emph{Freeze} the predictions. Our first AdaBoost grid (shallow trees, large rates) sat on the grid edge and lost to the baselines, so we widened it to deeper trees and smaller rates.
-A wider search for LightGBM, XGBoost and CatBoost lowered validation MAE by only 0.3--1.2\%, so the ranking is stable.
+A wider search for LightGBM, XGBoost and CatBoost lowered validation MAE by only 0.3--1.2\%, so the top models can swap: in that validation-only search XGBoost came out slightly ahead of LightGBM at 60 minutes (61.76 against 61.81), while the gap to the other models stayed large. The frozen models were not changed.
 
 \begin{table}[H]\centering\small
 \begin{tabular}{llp{5.7cm}r}
@@ -250,7 +250,30 @@ CatBoost & 48.96 & 48.33--49.61 & +26.2\% & 61.58 & 60.67--62.49 & +21.5\% \\ \b
 \caption{Test results on 2019 (all 868,158 rows). MAE in vehicles per 15 minutes; skill is against the best baseline for that horizon.}\label{tab:res}
 \end{table}
 
-\textbf{Reading.} There are three tiers: baselines, the linear model, and the tree models, which all gain more at 60 minutes. LightGBM also has the best RMSE (77.50 / 97.57) and WAPE (5.31\% / 6.67\%).
+\begin{table}[H]\centering\small
+\begin{tabular}{lrrrr}
+\toprule & \multicolumn{2}{c}{15 minutes} & \multicolumn{2}{c}{60 minutes} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Model & RMSE & WAPE (\%) & RMSE & WAPE (\%) \\ \midrule
+Persistence & 99.01 & 7.24 & 200.03 & 15.50 \\
+Last week & 162.70 & 10.02 & 162.68 & 10.01 \\
+4-week average & 134.69 & 8.56 & 134.61 & 8.56 \\
+\midrule
+Ridge & 85.28 & 6.11 & 114.64 & 8.21 \\
+PCA + Ridge & 85.28 & 6.11 & 114.64 & 8.21 \\
+Decision Tree & 82.16 & 5.73 & 106.51 & 7.32 \\
+Random Forest & 78.95 & 5.41 & 99.77 & 6.80 \\
+AdaBoost & 80.55 & 5.58 & 103.95 & 7.18 \\
+Gradient Boosting & 79.79 & 5.54 & 101.17 & 7.02 \\
+XGBoost & 77.85 & 5.32 & 98.05 & 6.69 \\
+\textbf{LightGBM} & \textbf{77.50} & \textbf{5.31} & \textbf{97.57} & \textbf{6.67} \\
+CatBoost & 77.66 & 5.34 & 97.73 & 6.72 \\
+\bottomrule
+\end{tabular}
+\caption{RMSE (vehicles per 15 minutes) and WAPE (\%) for every model on the same 2019 rows as Table~\ref{tab:res}.}\label{tab:res2}
+\end{table}
+
+\textbf{Reading.} There are three tiers: baselines, the linear model, and the tree models, which all gain more at 60 minutes. LightGBM also has the best RMSE and WAPE (Table~\ref{tab:res2}: 77.50 / 97.57 and 5.31\% / 6.67\%).
 A paired day-block bootstrap shows LightGBM beats every other model in 100\% of resamples, but only by 0.11 vehicles over XGBoost (interval 0.06--0.15) and 0.33 over CatBoost at 15 minutes (0.14 and 0.42 at 60), so the top three are practically tied; Random Forest trails by 0.92 (1.20), Gradient Boosting by 2.15 (3.15).
 Validation MAE for LightGBM (47.97 / 62.00) is close to its test MAE, so the tuned model transfers to a new year, and three random seeds give test MAEs that differ by only 0.02 (mean 48.62 / 61.17, standard deviation 0.019 / 0.016), so the result does not depend on a lucky seed.
 The lead is not an artefact of the annual average: LightGBM has the lowest MAE in each quarter of 2019 at both horizons (by a small margin over XGBoost and CatBoost) and beats the best baseline in every quarter, by 24.9--27.8\% at 15 minutes and 18.7--25.5\% at 60 minutes.
@@ -276,23 +299,23 @@ LSTM / DCRNN / Graph WaveNet / D2STGNN (LargeST) & 90 min & 0.51 / 0.43 / 0.39 /
 \end{tabular}
 \caption{Error relative to persistence. The horizons differ, so rows are read as ``how much of the naive error is left'', not as a ranking.}\label{tab:pub}
 \end{table}
-We read this as follows. (1) Our relative error at 60 minutes (0.43) is in the same range as the published deep graph models at 90 minutes (0.39--0.51; DCRNN's is 0.43) and below their LSTM's 0.51, although persistence is a harder target to beat at a long horizon, so the comparison is only indicative. (2) The published models are trained on several thousand sensors with a learned road graph, whereas ours uses 100 sensors, hand-built features and one tree model per horizon, fitted in minutes and explained feature by feature with TreeSHAP. (3) The result is held to a stricter standard: a calendar-year test that was scored once, frozen predictions, a scramble-the-future leakage test, a live-parity test, tuning on validation only, day-block bootstrap intervals, a paired bootstrap between models, and 20 automated tests. (4) We test generalisation to 20 sensors never seen in training, which cost only 0.6 WAPE points, and we report where the model fails (outages, sudden changes, holidays). (5) The whole pipeline, from raw data to a working app, is reproducible from the repository. We still make no claim to beat the graph models: the setups differ, and a graph model is the natural next step.
+We read this as follows. (1) Our relative error at 60 minutes (0.43) is in the same range as the published deep graph models at 90 minutes (0.39--0.51; DCRNN's is 0.43) and below their LSTM's 0.51, but the setups differ (sensors, horizons, splits), so the comparison is only indicative. (2) The published models are trained on several thousand sensors with a learned road graph, whereas ours uses 100 sensors, hand-built features and one tree model per horizon, fitted in minutes and explained feature by feature with TreeSHAP. (3) The result is held to a stricter standard: a calendar-year test that was scored once, frozen predictions, a scramble-the-future leakage test, a live-parity test, tuning on validation only, day-block bootstrap intervals, a paired bootstrap between models, and 21 automated tests. (4) We test generalisation to 20 sensors never seen in training, which cost only 0.6 WAPE points, and we report where the model fails (dropouts, sudden changes, holidays). (5) The whole pipeline, from raw data to a working app, is reproducible from the repository. We still make no claim to beat the graph models: the setups differ, and a graph model is the natural next step.
 
 % ---------------------------------------------------------------------------------------------- 9
 \Needspace{8\baselineskip}
 \section{Additional analyses}
-We completed all six analyses of the brief. The three main ones, \textbf{A (feature-group ablation), D (robustness) and E (error analysis)}, are done in detail (Sections 9.1 to 9.3). The other three, \textbf{B (error patterns), C (efficiency) and F (feature importance)}, were quick checks: we tried them and report what we observed (Section 9.4).
+The brief asks for any three of six analyses. We selected \textbf{A (feature-group ablation), D (robustness) and E (error analysis)} and did them in detail (Sections 9.1 to 9.3). \textbf{B (error patterns), C (efficiency) and F (feature importance)} were only quick checks, reported as observations in Section 9.4; they are not full analyses.
 \subsection{Analysis A: feature-group ablation}
 For each model and horizon we refit with frozen settings on a training subset, dropping one feature group at a time, and score on validation. Table~\ref{tab:abl} gives the percentage increase in MAE when a group is removed.
 At 15 minutes the \textbf{lags} matter most, with the calendar nearly as important for boosted trees; at 60 minutes the \textbf{seasonal} and \textbf{calendar} groups dominate. \textbf{Weather and neighbours add nothing measurable} (weather is slightly negative for the boosters). Ridge depends heavily on the weekly value at 60 minutes (+29.6\%), since a linear model has no other way to know the weekly pattern.
-Permutation importance agrees: for LightGBM at 15 minutes the latest flow alone carries about 96\% of the split gain. Feature selection by group is what this ablation measures; the effect of dimensionality reduction (PCA) is analysed separately in Section~\ref{sec:pca}, where it never helped.
+Permutation importance and split gain agree at 15 minutes, where the latest flow dominates both (about 96\% of the gain), but not at 60 minutes: permutation ranks the latest flow first, while gain gives about 93\% to the 4-week same-time average (Section~\ref{sec:imp}). Feature selection by group is what this ablation measures; the effect of dimensionality reduction (PCA) is analysed separately in Section~\ref{sec:pca}, where it never helped.
 
 \begin{table}[H]\centering\small
 \begin{tabular}{llrrrrrrr}
 \toprule Horizon & Model & Lags & Rolling & Seasonal & Calendar & Weather & Neighb. & Context \\ \midrule
 15 min & Ridge & +13.4 & +0.5 & +4.4 & +1.3 & -0.0 & -0.1 & +0.0 \\
  & Random Forest & +10.3 & +1.0 & +3.4 & +1.6 & -0.1 & -0.3 & -0.0 \\
- & LightGBM & +5.0 & +1.1 & +2.0 & +4.8 & -0.5 & -0.0 & +0.1 \\ \midrule
+ & LightGBM & +5.0 & +1.1 & +2.1 & +4.8 & -0.5 & -0.0 & +0.1 \\ \midrule
 60 min & Ridge & +4.2 & +0.9 & +29.6 & +1.8 & -0.1 & +0.3 & +0.0 \\
  & Random Forest & +3.7 & +1.8 & +9.1 & +4.2 & -0.3 & -0.8 & -0.2 \\
  & LightGBM & +2.0 & +2.4 & +6.6 & +8.1 & -1.0 & +0.2 & +0.4 \\ \bottomrule
@@ -306,7 +329,7 @@ Permutation importance agrees: for LightGBM at 15 minutes the latest flow alone 
 \end{figure}
 
 \subsection{Analysis D: robustness and sensitivity}
-Models are fitted once with frozen settings and stressed on validation: multiplicative noise on the five lag readings; the latest reading missing (replaced by the one before, as a live system would); only the last $m$ months of training data; and refitting on half the warm sensors and scoring on the other half. Table~\ref{tab:rob} gives the MAE increase.
+Models are fitted once with frozen settings and stressed on validation: multiplicative noise on the six lag readings (now and 15, 30, 45, 60 and 120 minutes back); the latest reading missing (replaced by the one before, as a live system would); only the last $m$ months of training data; and refitting on half the warm sensors and scoring on the other half. Table~\ref{tab:rob} gives the MAE increase.
 \textbf{Noise hurts far more than missing data} (a wrong reading misleads the model, a missing one is replaced by a nearly as good value), and the 15-minute model is more fragile because it leans on the latest values. Boosted trees need history (only 3 months costs LightGBM +8.7\% and +13.3\%), whereas Ridge barely cares. Unseen sensors cost little at 15 minutes and more at 60. The noise test touches only the lags, so it understates the harm of a truly noisy sensor. The 3-month history test was run for three models (Ridge, Decision Tree, LightGBM); the other tests cover all nine (Table~\ref{tab:rob}, Figure~\ref{fig:rob}).
 \textbf{Implications for deployment.} A live system should put its effort into detecting and filtering bad or noisy sensor readings, since a gap can be filled almost for free but a wrong value cannot; boosted trees should be trained on at least a year of history (12 months costs under 1\%, while 6 months costs 7.5\% at 15 minutes and 11.9\% at 60 minutes for LightGBM); and a newly installed sensor can be forecast 15 minutes ahead at a small cost (+3.3\% for LightGBM) but needs its own history before 60-minute forecasts are trusted (+8.1\%).
 
@@ -335,7 +358,7 @@ CatBoost & +26.9 & +6.5 & +3.1 & -- & +8.6 & +2.0 & +6.7 & -- \\ \bottomrule
 
 \subsection{Analysis E: error analysis}
 We split the 2019 errors of the final model by segment (WAPE, \%; Table~\ref{tab:err}). The hard cases are \textbf{sudden changes} (WAPE is about 3.1 times higher in the most sudden quartile than in the steadiest at 15 minutes, and 2.3 times at 60), \textbf{holidays}, \textbf{rain} and \textbf{low flow} (a small count gives a larger percentage). Peak hours are not especially hard.
-The worst 1\% of rows carry about 8\% of the total absolute error and are mostly \textbf{feed outages}: on 2019-09-20 at 12:00, 18 of the 100 sensors read exactly 0 and 30 were below 20\% of their usual level. No feature can predict a dropout, so part of the error is data quality, not forecasting.
+The worst 1\% of rows carry about 8\% of the total absolute error and are mostly \textbf{sudden changes}: about 95\% (15 minutes) and 82\% (60 minutes) of them lie in the most sudden quartile, whereas only 1.3\% and 3.8\% have an actual flow of exactly 0 and 3.4\% and 6.6\% have flow below 20\% of the sensor's usual level (a weak signal, because 7.5\% of all rows are that low, 99\% of them overnight). Some are \textbf{dropouts}: on 2019-09-20 at 12:00, 18 of the 100 sensors read exactly 0 and 28 were below 20\% of their usual level, for that one 15-minute bin only. No feature can predict such a glitch, so part of the error is data quality, not forecasting. All figures in this paragraph are recomputed from the final LightGBM models by \code{scripts/check\_error\_claims.py}.
 \textbf{Across models} (Figure~\ref{fig:err}) all nine models struggle in the same places, so these are properties of the data, not of one method. The differences lie in how badly: Ridge degrades much more than the boosted trees on holidays (WAPE 1.35$\times$ LightGBM's at 15 minutes and 1.71$\times$ at 60), at low flow (1.27$\times$, 1.38$\times$) and on sudden changes (1.23$\times$, 1.30$\times$), while XGBoost, CatBoost and LightGBM stay within about 0.3 WAPE points of each other in every segment. The Random Forest is slightly better than LightGBM on the steadiest 15-minute rows (2.91\% vs 3.06\%), and every model is worst on the same segments.
 
 \begin{table}[H]\centering\small
@@ -359,34 +382,37 @@ Sensor role & warm / cold & 5.19 / 5.80 & 6.55 / 7.19 \\ \bottomrule
 \subsection{Analyses B, C and F: tried and observed}
 \textbf{B, error patterns:} WAPE by quarter and corridor (2019, LightGBM) shows the error is highest in the first quarter (5.9\% at 15 minutes, falling to 5.0\% in the last) and on the I-880 and SR-24 corridors (5.8--5.9\%, against 4.9\% on I-580 and US-101); the per-sensor spread is wide (1.0\% to 11.3\%), with the template sensors lowest.
 \textbf{C, efficiency:} XGBoost and LightGBM reach the best accuracy in 2--4 minutes of fitting and 17--32 MB, while AdaBoost (up to 2 hours) and Random Forest (290 MB) cost most for less accuracy.
-\textbf{F, importance:} permutation importance and gain agree; at 15 minutes the latest flow dominates (shuffling it adds 316 vehicles to MAE, about 96\% of gain), at 60 minutes the 4-week same-time average does (about 93\%), so the models use persistence for the short term and the weekly pattern for the long term.
+\textbf{F, importance:}\label{sec:imp} the two measures agree at 15 minutes, where the latest flow dominates (shuffling it adds 316 vehicles to MAE; about 96\% of gain). They disagree at 60 minutes: permutation ranks the latest flow first (+128 vehicles, against +116 for the 4-week same-time average), while gain gives about 93\% to the 4-week average. Both still point to persistence for the short term and the weekly pattern for the long term.
 Two validation-only checks, the PCA study (Section 8.2) and a tuning-sensitivity study (Section 7), left the frozen models unchanged.
 
 % ---------------------------------------------------------------------------------------------- 10
+\Needspace{12\baselineskip}
 \section{User interface}
 The app is a Streamlit page (\code{streamlit run app/streamlit\_app.py}) that runs offline on a laptop; the 15-minute data table, the sensor and weather files and the two final LightGBM models are committed in the repository, so it works after a plain clone.
-The user picks a horizon, a corridor, a sensor and a date and time (or one of four quick examples). The app rebuilds the features from the history before that time only (the same code as the live-parity test) and shows the \textbf{forecast}, an \textbf{80\% interval} (from the 10th and 90th percentiles of validation errors, an empirical band rather than a guarantee), the latest reading and, if the time has passed, the actual flow and the model error.
+The user picks a horizon, a corridor, a sensor and a date and time (or one of four quick examples). The app rebuilds the features from the history before that time only (the same code as the live-parity test) and shows the \textbf{forecast}, an \textbf{80\% interval} (from the 10th and 90th percentiles of validation errors, an empirical band rather than a guarantee; on the 2019 test rows it covered 79.9\% of actual values at 15 minutes and 81.1\% at 60, but only 76.2\% and 77.8\% on the cold sensors), the latest reading and, if the time has passed, the actual flow and the model error.
 Five tabs: \emph{Forecast} (last 24 hours, the same hours a week earlier, the forecast with its interval, and the three baselines); \emph{Corridor view} (all 25 sensors of the corridor); \emph{Why this forecast} (the ten features that moved this prediction most, by TreeSHAP, and per group); \emph{Model performance} (the benchmark tables and figures); \emph{About}.
-A \emph{stress test} marks the latest reading missing or adds 0--30\% noise (analysis D made interactive). The app warns when the chosen time lies in the training years, shows a clear message when a data file is missing, and is covered by five automated interaction tests.
+A \emph{stress test} marks the latest reading missing or adds 0--30\% noise (analysis D made interactive). The app warns when the chosen time lies in the training years, shows a clear message when a data file is missing, and is covered by six automated interaction tests.
 
-\begin{figure}[H]\centering
-\begin{subfigure}{0.30\linewidth}\includegraphics[width=\linewidth]{app_forecast.png}\caption{Forecast tab.}\end{subfigure}\hfill
-\begin{subfigure}{0.30\linewidth}\includegraphics[width=\linewidth]{app_explain.png}\caption{Explanation tab.}\end{subfigure}
-\caption{The Streamlit app.}
+\begin{figure}[!t]\centering
+\begin{subfigure}{0.62\linewidth}\includegraphics[width=\linewidth]{app_forecast.png}\caption{Forecast tab: the 80\% interval, the latest reading and the actual flow.}\end{subfigure}\\[6pt]
+\begin{subfigure}{0.62\linewidth}\includegraphics[width=\linewidth]{app_explain.png}\caption{Explanation tab: what moved this one forecast.}\end{subfigure}
+\caption{The Streamlit app.}\label{fig:app}
 \end{figure}
 
 % ---------------------------------------------------------------------------------------------- 11
+\Needspace{10\baselineskip}
 \section{Limitations and conclusions}
-\textbf{Limitations.} (1) The headline is flattered by template sensor-days (about 10\%), so the clean-rows view is the fairer one. (2) Feed outages cause the largest errors and cannot be forecast. (3) Weather is reanalysis taken at the origin, not a forecast, and added nothing. (4) The tuning budget is small and the top three models are practically tied. (5) The data is 100 sensors on four corridors in one region, up to 2019, and we tried no graph model. (6) The app's interval is an empirical band, and the model cannot see incidents that the recent readings do not show.
+\textbf{Limitations.} (1) The headline is flattered by template sensor-days (about 10\%), so the clean-rows view is the fairer one. (2) The largest errors are mostly sudden changes, with some sensor dropouts that cannot be forecast. (3) Weather is reanalysis taken at the origin, not a forecast, and added nothing. (4) The tuning budget is small and the top three models are practically tied and can swap places. (7) The fault flagger uses the whole 2-hour run, so cleaning is not strictly causal, and the leakage tests do not cover that step. (5) The data is 100 sensors on four corridors in one region, up to 2019, and we tried no graph model. (6) The app's interval is an empirical band, and the model cannot see incidents that the recent readings do not show.
 
-\textbf{Conclusions.} We built and tested a complete traffic forecasting pipeline: 100 Bay Area sensors, 15-minute data cleaned without using the future, 31 features in seven groups, and nine models, with three simple baselines as the reference, tuned on validation and scored once on the unseen year 2019.
+\textbf{Conclusions.} We built and tested a complete traffic forecasting pipeline: 100 Bay Area sensors, 15-minute data cleaned with causal gap filling (the fault flag is the one step that sees a whole run), 31 features in seven groups, and nine models, with three simple baselines as the reference, tuned on validation and scored once on the unseen year 2019.
 The main finding is that gradient-boosted trees, led by LightGBM, cut the error of the best baseline by 26.7\% at 15 minutes (MAE 48.63 against 66.38) and 22.0\% at 60 minutes (61.15 against 78.43), and the gain holds in every quarter of 2019 and across random seeds, while sensors never seen in training are only 0.6 WAPE points worse. XGBoost and CatBoost are within 0.33 vehicles of LightGBM, so the top three are practically tied; LightGBM is best on accuracy and also small and fast.
 
-The analyses explain why. Recent flow carries the 15-minute forecast and last week's pattern with the calendar carries the 60-minute one; weather and neighbour readings add nothing measurable, and PCA never helps. The models cope with a missing latest reading far better than with a noisy one, and they need about a year of history. The largest errors come from data outages, sudden changes and holidays, which are limits of the data rather than of one method.
+The analyses explain why. Recent flow carries the 15-minute forecast and last week's pattern with the calendar carries the 60-minute one; weather and neighbour readings add nothing measurable, and PCA never helps. The models cope with a missing latest reading far better than with a noisy one, and they need about a year of history. The largest errors come mostly from sudden changes, with holidays and some sensor dropouts also hard; these are limits of the data rather than of one method.
 
-Leakage controls make these numbers trustworthy: a chronological split with a purge, tuning on validation only, a scramble test with a positive control, a live-parity test and frozen test predictions. Compared with published graph networks, our error relative to persistence at 60 minutes is in the same range as theirs at 90 minutes, with a model that is far smaller, faster to train and explainable, which we regard as a strong result for this scale; we do not claim to beat them.
+Leakage controls make these numbers trustworthy: a chronological split with a purge, tuning on validation only, a scramble test with a positive control, a live-parity test and frozen test predictions. Compared with published graph networks, our error relative to persistence at 60 minutes is in the same range as theirs at 90 minutes, with a model that is far smaller, faster to train and explainable; we do not claim to beat them.
 The result is also usable: the Streamlit app gives a forecast, an 80\% interval and a per-prediction explanation from the same code as the tests. Next steps are a measured weather and incident feed, a graph model for the neighbour structure, and a wider tuning search.
 
+\Needspace{9\baselineskip}
 \begin{thebibliography}{9}\scriptsize\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}
 \bibitem{largest} LargeST benchmark dataset (Bay Area traffic, 2017--2019; also the source of the published comparison results). X.~Liu et al., NeurIPS Datasets and Benchmarks 2023. \url{https://github.com/liuxu77/LargeST}
 \bibitem{pems} Caltrans Performance Measurement System (PeMS), the original loop-detector data. \url{https://pems.dot.ca.gov}
@@ -394,5 +420,16 @@ The result is also usable: the Streamlit app gives a forecast, an 80\% interval 
 \bibitem{gwnet} Z.~Wu et al. Graph WaveNet for deep spatial-temporal graph modeling. IJCAI 2019 (comparison method). \url{https://arxiv.org/abs/1906.00121}
 \bibitem{d2stgnn} Z.~Shao et al. Decoupled dynamic spatial-temporal graph neural network for traffic forecasting. PVLDB 2022 (comparison method). \url{https://arxiv.org/abs/2206.09112}
 \end{thebibliography}
+
+\Needspace{18\baselineskip}
+\section*{Work division for the viva}
+\small
+\begin{tabular}{@{}p{1.7cm}>{\raggedright\arraybackslash}p{5.3cm}>{\raggedright\arraybackslash}p{8.3cm}@{}}
+\toprule Member & Topics & Main files \\ \midrule
+Praneeth & High-level overview; split and leakage; key results; LightGBM and XGBoost; Analysis D; app walkthrough & \code{README.md}; \code{src/features.py}; \code{tests/test\_leakage\_scramble.py}, \code{tests/test\_live\_parity.py}; \code{results/final/}, \code{results/FROZEN.json}; \code{scripts/run\_robustness.py}, \code{results/robustness/}; \code{app/streamlit\_app.py}, \code{src/live.py} \\ \addlinespace
+Vinay & EDA; feature groups and scaling; Ridge, PCA + Ridge, Random Forest; brief overviews of B, C and F & \code{notebooks/01\_eda.ipynb}, \code{results/figures/eda*.png}; \code{src/features.py}, \code{src/imputation.py}; \code{scripts/run\_pca\_study.py}, \code{results/pca\_study/}; \code{results/feature\_drivers\_h*.csv}, \code{results/final/cost\_table.csv} \\ \addlinespace
+Shive & Training and tuning; metrics; AdaBoost, Gradient Boosting, CatBoost; Analysis A & \code{src/models.py}, \code{scripts/run\_model.py}, \code{results/best/}, \code{results/tuning\_sensitivity/}; \code{src/metrics.py}, \code{src/evaluate.py}; \code{scripts/run\_ablation.py}, \code{results/ablation/} \\ \addlinespace
+Mitansh & Dataset and corridors; cleaning, imputation, aggregation; baselines; Decision Tree; limitations; Analysis E & \code{scripts/prepare\_data.py}, \code{data/sensors\_100.csv}; \code{src/cleaning.py}, \code{src/imputation.py}, \code{src/quality.py}; \code{notebooks/02\_baselines\_gate1.ipynb}, \code{results/baselines\_val.csv}; \code{notebooks/06\_analysis\_E\_errors.ipynb}, \code{results/error\_*.csv} \\ \bottomrule
+\end{tabular}
 \end{document}
 
